@@ -74,6 +74,45 @@ function runTests()
     }
     
     echo "\n--------------------------------------\n";
+    echo "Test Group 1b: Jan 30 Monthly (NOT end of month)\n";
+    echo "--------------------------------------\n\n";
+    
+    $total++;
+    $date = DateTime::createFromFormat('Y-m-d', '2024-01-30');
+    $next = calculateNextPaymentDate($date, 'Monthly', 1);
+    if (assertDateEquals('2024-02-29', $next, 'Jan 30 + 1 month (leap year Feb, Feb has no 30)')) {
+        $passed++;
+    }
+    
+    $total++;
+    $date = DateTime::createFromFormat('Y-m-d', '2025-01-30');
+    $next = calculateNextPaymentDate($date, 'Monthly', 1);
+    if (assertDateEquals('2025-02-28', $next, 'Jan 30 + 1 month (non-leap year Feb, Feb has no 30)')) {
+        $passed++;
+    }
+    
+    $total++;
+    $date = DateTime::createFromFormat('Y-m-d', '2024-01-30');
+    $next = calculateNextPaymentDate($date, 'Monthly', 2);
+    if (assertDateEquals('2024-03-30', $next, 'Jan 30 + 2 months (Mar has 31, so 30 is valid)')) {
+        $passed++;
+    }
+    
+    $total++;
+    $date = DateTime::createFromFormat('Y-m-d', '2024-04-30');
+    $next = calculateNextPaymentDate($date, 'Monthly', 1);
+    if (assertDateEquals('2024-05-30', $next, 'Apr 30 + 1 month (May has 31, so 30 is valid)')) {
+        $passed++;
+    }
+    
+    $total++;
+    $date = DateTime::createFromFormat('Y-m-d', '2024-03-30');
+    $next = calculateNextPaymentDate($date, 'Monthly', 1);
+    if (assertDateEquals('2024-04-30', $next, 'Mar 30 + 1 month (Apr has 30, exact match)')) {
+        $passed++;
+    }
+    
+    echo "\n--------------------------------------\n";
     echo "Test Group 2: Leap Year - February 29\n";
     echo "--------------------------------------\n\n";
     
@@ -102,6 +141,27 @@ function runTests()
     $date = DateTime::createFromFormat('Y-m-d', '2024-02-29');
     $next = calculateNextPaymentDate($date, 'Monthly', 1);
     if (assertDateEquals('2024-03-31', $next, 'Feb 29 + 1 month (Mar has 31 days, original was end of month)')) {
+        $passed++;
+    }
+    
+    $total++;
+    $date = DateTime::createFromFormat('Y-m-d', '2024-02-29');
+    $next = calculateNextPaymentDate($date, 'Monthly', 12);
+    if (assertDateEquals('2025-02-28', $next, 'Feb 29 + 12 months (same as yearly, non-leap)')) {
+        $passed++;
+    }
+    
+    $total++;
+    $date = DateTime::createFromFormat('Y-m-d', '2024-02-29');
+    $next = calculateNextPaymentDate($date, 'Monthly', 24);
+    if (assertDateEquals('2026-02-28', $next, 'Feb 29 + 24 months (2 years, non-leap)')) {
+        $passed++;
+    }
+    
+    $total++;
+    $date = DateTime::createFromFormat('Y-m-d', '2024-02-29');
+    $next = calculateNextPaymentDate($date, 'Monthly', 48);
+    if (assertDateEquals('2028-02-29', $next, 'Feb 29 + 48 months (4 years, leap year)')) {
         $passed++;
     }
     
@@ -224,8 +284,8 @@ function runTests()
     } else {
         echo "       [FAIL]\n\n";
     }
-    
     $total++;
+    
     $reference = DateTime::createFromFormat('Y-m-d', '2024-01-31');
     $dates = getPaymentDatesInMonth(2025, 2, CYCLE_MONTHLY, 1, $reference);
     echo "Test: Jan 31 monthly, check Feb 2025 payments (non-leap)\n";
@@ -237,8 +297,8 @@ function runTests()
     } else {
         echo "       [FAIL]\n\n";
     }
-    
     $total++;
+    
     $reference = DateTime::createFromFormat('Y-m-d', '2024-01-15');
     $dates = getPaymentDatesInMonth(2024, 3, CYCLE_MONTHLY, 1, $reference);
     echo "Test: 15th monthly, check Mar 2024 payments\n";
@@ -250,8 +310,8 @@ function runTests()
     } else {
         echo "       [FAIL]\n\n";
     }
-    
     $total++;
+    
     $reference = DateTime::createFromFormat('Y-m-d', '2024-01-01');
     $dates = getPaymentDatesInMonth(2024, 1, CYCLE_DAILY, 15, $reference);
     echo "Test: Every 15 days starting Jan 1, check Jan 2024 payments\n";
@@ -265,6 +325,33 @@ function runTests()
     } else {
         echo "       [FAIL]\n\n";
     }
+    $total++;
+    
+    $reference = DateTime::createFromFormat('Y-m-d', '2024-01-30');
+    $dates = getPaymentDatesInMonth(2024, 2, CYCLE_MONTHLY, 1, $reference);
+    echo "Test: Jan 30 monthly (not EOM), check Feb 2024 payments\n";
+    echo "       Expected: 2024-02-29\n";
+    echo "       Got: " . implode(', ', array_map(function($d) { return $d->format('Y-m-d'); }, $dates)) . "\n";
+    if (count($dates) === 1 && $dates[0]->format('Y-m-d') === '2024-02-29') {
+        echo "       [PASS]\n\n";
+        $passed++;
+    } else {
+        echo "       [FAIL]\n\n";
+    }
+    $total++;
+    
+    $reference = DateTime::createFromFormat('Y-m-d', '2024-02-29');
+    $dates = getPaymentDatesInMonth(2025, 2, CYCLE_YEARLY, 1, $reference);
+    echo "Test: Feb 29 yearly, check Feb 2025 payments (non-leap)\n";
+    echo "       Expected: 2025-02-28\n";
+    echo "       Got: " . implode(', ', array_map(function($d) { return $d->format('Y-m-d'); }, $dates)) . "\n";
+    if (count($dates) === 1 && $dates[0]->format('Y-m-d') === '2025-02-28') {
+        echo "       [PASS]\n\n";
+        $passed++;
+    } else {
+        echo "       [FAIL]\n\n";
+    }
+    $total++;
     
     echo "\n--------------------------------------\n";
     echo "Test Group 7: Non-end-of-month dates\n";
