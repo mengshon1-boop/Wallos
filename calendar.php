@@ -95,7 +95,39 @@ $result = $stmt->execute();
 $row = $result->fetchArray(SQLITE3_ASSOC);
 $code = $row['code'];
 
-$yearsToLoad = $calendarYear - $currentYear + 1;
+$today = date('Y-m-d');
+$today = strtotime($today);
+
+$paymentDatesByDay = [];
+foreach ($subscriptions as $subscription) {
+  $nextPaymentDate = DateTime::createFromFormat('Y-m-d', $subscription['next_payment']);
+  $cycle = $subscription['cycle'];
+  $frequency = $subscription['frequency'];
+
+  $paymentDates = getPaymentDatesInMonth($calendarYear, (int)$calendarMonth, $cycle, $frequency, $nextPaymentDate);
+
+  foreach ($paymentDates as $paymentDate) {
+    $dayNum = (int)$paymentDate->format('j');
+    if (!isset($paymentDatesByDay[$dayNum])) {
+      $paymentDatesByDay[$dayNum] = [];
+    }
+
+    $price = getPriceConverted($subscription['price'], $subscription['currency_id'], $db, $userId);
+    $paymentTimestamp = $paymentDate->getTimestamp();
+
+    $paymentDatesByDay[$dayNum][] = [
+      'subscription' => $subscription,
+      'price' => $price,
+      'timestamp' => $paymentTimestamp,
+    ];
+
+    $totalCostThisMonth += $price;
+    $numberOfSubscriptionsToPayThisMonth++;
+    if ($paymentTimestamp > $today) {
+      $amountDueThisMonth += $price;
+    }
+  }
+}
 ?>
 
 <section class="contain">
@@ -150,18 +182,14 @@ $yearsToLoad = $calendarYear - $currentYear + 1;
     <?php
     $daysInMonth = cal_days_in_month(CAL_GREGORIAN, $calendarMonth, $calendarYear);
     $firstDay = mktime(0, 0, 0, $calendarMonth, 1, $calendarYear);
-    $firstDayOfWeek = date('N', $firstDay) - 1; // Adjusted to make Monday (1) the first day
+    $firstDayOfWeek = date('N', $firstDay) - 1;
     $dayOfWeek = 0;
     $day = 1;
     $days = 1;
     $week = 1;
-    $today = date('Y-m-d');
-    $today = explode('-', $today);
-    $todayYear = $today[0];
-    $todayMonth = $today[1];
-    $todayDay = $today[2];
-    $today = $todayYear . '-' . $todayMonth . '-' . $todayDay;
-    $today = strtotime($today);
+    $todayDay = date('j');
+    $todayMonth = date('n');
+    $todayYear = date('Y');
     ?>
 
     <div class="calendar">
@@ -177,7 +205,7 @@ $yearsToLoad = $calendarYear - $currentYear + 1;
       <div class="calendar-body">
         <div class="week calendar-row">
           <?php
-          for ($i = 0; $i < $firstDayOfWeek; $i++) { // Fill empty cells if month doesn't start on Monday
+          for ($i = 0; $i < $firstDayOfWeek; $i++) {
             ?>
             <div class="calendar-cell empty">
               <div class="calendar-cell-header">
@@ -197,55 +225,13 @@ $yearsToLoad = $calendarYear - $currentYear + 1;
                 </div>
                 <div class="calendar-cell-content">
                   <?php
-                  foreach ($subscriptions as $subscription) {
-                    $nextPaymentDate = strtotime($subscription['next_payment']);
-                    $cycle = $subscription['cycle']; // Integer from 1 to 4
-                    $frequency = $subscription['frequency'];
-
-                    $endDate = strtotime("+" . $yearsToLoad . " years", $nextPaymentDate);
-
-                    // Determine the strtotime increment string based on cycle
-                    switch ($cycle) {
-                      case 1: // Days
-                        $incrementString = "+{$frequency} days";
-                        break;
-                      case 2: // Weeks
-                        $incrementString = "+{$frequency} weeks";
-                        break;
-                      case 3: // Months
-                        $incrementString = "+{$frequency} months";
-                        break;
-                      case 4: // Years
-                        $incrementString = "+{$frequency} years";
-                        break;
-                      default:
-                        $incrementString = "+{$frequency} months"; // Default case, if needed
-                    }
-
-                    // Calculate the start of the month
-                    $startOfMonth = strtotime($calendarYear . '-' . str_pad($calendarMonth, 2, '0', STR_PAD_LEFT) . '-01');
-
-                    // Find the first payment date of the month by moving backwards
-                    $startDate = $nextPaymentDate;
-                    while ($startDate > $startOfMonth) {
-                      $startDate = strtotime("-" . $incrementString, $startDate);
-                    }
-
-                    for ($date = $startDate; $date <= $endDate; $date = strtotime($incrementString, $date)) {
-                      if (date('Y-m', $date) == $calendarYear . '-' . str_pad($calendarMonth, 2, '0', STR_PAD_LEFT)) {
-                        if (date('d', $date) == $day) {
-                          $totalCostThisMonth += getPriceConverted($subscription['price'], $subscription['currency_id'], $db, $userId);
-                          $numberOfSubscriptionsToPayThisMonth++;
-                          if ($date > $today) {
-                            $amountDueThisMonth += getPriceConverted($subscription['price'], $subscription['currency_id'], $db, $userId);
-                          }
-                          ?>
-                          <div class="calendar-subscription-title" onClick="openSubscriptionModal(<?= $subscription['id'] ?>)">
-                            <?= htmlspecialchars($subscription['name']) ?>
-                          </div>
-                          <?php
-                        }
-                      }
+                  if (isset($paymentDatesByDay[$day])) {
+                    foreach ($paymentDatesByDay[$day] as $paymentInfo) {
+                      ?>
+                      <div class="calendar-subscription-title" onClick="openSubscriptionModal(<?= $paymentInfo['subscription']['id'] ?>)">
+                        <?= htmlspecialchars($paymentInfo['subscription']['name']) ?>
+                      </div>
+                      <?php
                     }
                   }
                   ?>
@@ -270,55 +256,13 @@ $yearsToLoad = $calendarYear - $currentYear + 1;
               </div>
               <div class="calendar-cell-content">
                 <?php
-                foreach ($subscriptions as $subscription) {
-                  $nextPaymentDate = strtotime($subscription['next_payment']);
-                  $cycle = $subscription['cycle']; // Integer from 1 to 4
-                  $frequency = $subscription['frequency'];
-
-                  $endDate = strtotime("+" . $yearsToLoad . " years", $nextPaymentDate);
-
-                  // Determine the strtotime increment string based on cycle
-                  switch ($cycle) {
-                    case 1: // Days
-                      $incrementString = "+{$frequency} days";
-                      break;
-                    case 2: // Weeks
-                      $incrementString = "+{$frequency} weeks";
-                      break;
-                    case 3: // Months
-                      $incrementString = "+{$frequency} months";
-                      break;
-                    case 4: // Years
-                      $incrementString = "+{$frequency} years";
-                      break;
-                    default:
-                      $incrementString = "+{$frequency} months"; // Default case, if needed
-                  }
-
-                  // Calculate the start of the month
-                  $startOfMonth = strtotime($calendarYear . '-' . str_pad($calendarMonth, 2, '0', STR_PAD_LEFT) . '-01');
-
-                  // Find the first payment date of the month by moving backwards
-                  $startDate = $nextPaymentDate;
-                  while ($startDate > $startOfMonth) {
-                    $startDate = strtotime("-" . $incrementString, $startDate);
-                  }
-
-                  for ($date = $startDate; $date <= $endDate; $date = strtotime($incrementString, $date)) {
-                    if (date('Y-m', $date) == $calendarYear . '-' . str_pad($calendarMonth, 2, '0', STR_PAD_LEFT)) {
-                      if (date('d', $date) == $day) {
-                        $totalCostThisMonth += getPriceConverted($subscription['price'], $subscription['currency_id'], $db, $userId);
-                        $numberOfSubscriptionsToPayThisMonth++;
-                        if ($date > $today) {
-                          $amountDueThisMonth += getPriceConverted($subscription['price'], $subscription['currency_id'], $db, $userId);
-                        }
-                        ?>
-                        <div class="calendar-subscription-title" onClick="openSubscriptionModal(<?= $subscription['id'] ?>)">
-                          <?= $subscription['name'] ?>
-                        </div>
-                        <?php
-                      }
-                    }
+                if (isset($paymentDatesByDay[$day])) {
+                  foreach ($paymentDatesByDay[$day] as $paymentInfo) {
+                    ?>
+                    <div class="calendar-subscription-title" onClick="openSubscriptionModal(<?= $paymentInfo['subscription']['id'] ?>)">
+                      <?= $paymentInfo['subscription']['name'] ?>
+                    </div>
+                    <?php
                   }
                 }
                 ?>
@@ -328,7 +272,7 @@ $yearsToLoad = $calendarYear - $currentYear + 1;
             $day++;
             $dayOfWeek++;
           }
-          while ($dayOfWeek % 7 != 0) { // Fill the rest of the week with empty cells
+          while ($dayOfWeek % 7 != 0) {
             ?>
             <div class="calendar-cell empty">
               <div class="calendar-cell-header">

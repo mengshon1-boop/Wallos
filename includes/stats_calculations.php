@@ -1,4 +1,5 @@
 <?php
+require_once 'date_utils.php';
 
 function getPricePerMonth($cycle, $frequency, $price)
 {
@@ -127,6 +128,11 @@ foreach ($params as $key => $value) {
 $result = $stmt->execute();
 $usesMultipleCurrencies = false;
 
+$currentMonth = (int)date('n');
+$currentYear = (int)date('Y');
+$tomorrow = new DateTime('tomorrow');
+$tomorrow->setTime(0, 0, 0);
+
 if ($result) {
     while ($row = $result->fetchArray(SQLITE3_ASSOC)) {
         $subscriptions[] = $row;
@@ -168,24 +174,14 @@ if ($result) {
                     $mostExpensiveSubscription['logo'] = $logo;
                 }
 
-                // Calculate ammount due this month
+                // Calculate amount due this month
                 $nextPaymentDate = DateTime::createFromFormat('Y-m-d', trim($next_payment));
-                $tomorrow = new DateTime('tomorrow');
-                $endOfMonth = new DateTime('last day of this month');
-
-                if ($nextPaymentDate >= $tomorrow && $nextPaymentDate <= $endOfMonth) {
-                    $timesToPay = 1;
-                    $daysInMonth = $endOfMonth->diff($tomorrow)->days + 1;
-                    $daysRemaining = $endOfMonth->diff($nextPaymentDate)->days + 1;
-                    if ($cycle == 1) {
-                        $timesToPay = $daysRemaining / $frequency;
+                $paymentDates = getPaymentDatesInMonth($currentYear, $currentMonth, $cycle, $frequency, $nextPaymentDate);
+                
+                foreach ($paymentDates as $paymentDate) {
+                    if ($paymentDate >= $tomorrow) {
+                        $amountDueThisMonth += $originalSubscriptionPrice;
                     }
-                    if ($cycle == 2) {
-                        $weeksInMonth = ceil($daysInMonth / 7);
-                        $weeksRemaining = ceil($daysRemaining / 7);
-                        $timesToPay = $weeksRemaining / $frequency;
-                    }
-                    $amountDueThisMonth += $originalSubscriptionPrice * $timesToPay;
                 }
             } else {
                 $inactiveSubscriptions++;

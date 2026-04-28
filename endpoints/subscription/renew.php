@@ -1,6 +1,7 @@
 <?php
 require_once '../../includes/connect_endpoint.php';
 require_once '../../includes/validate_endpoint.php';
+require_once '../../includes/date_utils.php';
 
 $postData = file_get_contents("php://input");
 $data = json_decode($postData, true);
@@ -31,26 +32,13 @@ if ($subscriptionToRenew === false) {
 }
 
 $nextPaymentDate = new DateTime($subscriptionToRenew['next_payment']);
+$originalNextPaymentDate = new DateTime($subscriptionToRenew['next_payment']);
 $frequency = $subscriptionToRenew['frequency'];
 $cycle = $cycles[$subscriptionToRenew['cycle']]['name'];
 
-// Calculate the interval to add based on the cycle
-$intervalSpec = "P";
-if ($cycle == 'Daily') {
-    $intervalSpec .= "{$frequency}D";
-} elseif ($cycle === 'Weekly') {
-    $intervalSpec .= "{$frequency}W";
-} elseif ($cycle === 'Monthly') {
-    $intervalSpec .= "{$frequency}M";
-} elseif ($cycle === 'Yearly') {
-    $intervalSpec .= "{$frequency}Y";
-}
-
-$interval = new DateInterval($intervalSpec);
-
 // Add intervals until the next payment date is in the future and after current next payment date
-while ($nextPaymentDate < $currentDate || $nextPaymentDate == new DateTime($subscriptionToRenew['next_payment'])) {
-    $nextPaymentDate->add($interval);
+while ($nextPaymentDate < $currentDate || $nextPaymentDate == $originalNextPaymentDate) {
+    $nextPaymentDate = calculateNextPaymentDate($nextPaymentDate, $cycle, $frequency);
 }
 
 // Update the subscription's next_payment date
