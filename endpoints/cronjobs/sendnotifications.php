@@ -255,14 +255,30 @@ while ($userToNotify = $usersToNotify->fetchArray(SQLITE3_ASSOC)) {
 
         $query = "SELECT * FROM subscriptions WHERE user_id = :user_id AND notify = :notify AND inactive = :inactive ORDER BY payer_user_id ASC";
         $stmt = $db->prepare($query);
-        $stmt->bindValue(':user_id', $userId, SQLITE3_INTEGER);
-        $stmt->bindValue(':notify', 1, SQLITE3_INTEGER);
-        $stmt->bindValue(':inactive', 0, SQLITE3_INTEGER);
+        $stmt->bindValue(':user_id',  $userId, SQLITE3_INTEGER);
+        $stmt->bindValue(':notify',  1, SQLITE3_INTEGER);
+        $stmt->bindValue(':inactive',  0, SQLITE3_INTEGER);
         $resultSubscriptions = $stmt->execute();
 
         $notify = [];
-        $i = 0;
+        $notifiedSubscriptions = [];
         $currentDate = new DateTime('now');
+        $currentDateStr = $currentDate->format('Y-m-d');
+        
+        $queryHistory = "SELECT subscription_id, payer_user_id, next_payment_date 
+                         FROM notification_history 
+                         WHERE user_id = :userId AND notification_date = :currentDateStr";
+        $stmtHistory = $db->prepare($queryHistory);
+        $stmtHistory->bindValue(':userId', $userId, SQLITE3_INTEGER);
+        $stmtHistory->bindValue(':currentDateStr', $currentDateStr, SQLITE3_TEXT);
+        $resultHistory = $stmtHistory->execute();
+        
+        $alreadyNotified = [];
+        while ($rowHistory = $resultHistory->fetchArray(SQLITE3_ASSOC)) {
+            $key = $rowHistory['subscription_id'] . '-' . $rowHistory['payer_user_id'] . '-' . $rowHistory['next_payment_date'];
+            $alreadyNotified[$key] = true;
+        }
+        
         while ($rowSubscription = $resultSubscriptions->fetchArray(SQLITE3_ASSOC)) {
             if ($rowSubscription['notify_days_before'] !== -1) {
                 $daysToCompare = $rowSubscription['notify_days_before'];
@@ -270,29 +286,51 @@ while ($userToNotify = $usersToNotify->fetchArray(SQLITE3_ASSOC)) {
                 $daysToCompare = $days;
             }
             $nextPaymentDate = new DateTime($rowSubscription['next_payment']);
+            $nextPaymentDateStr = $nextPaymentDate->format('Y-m-d');
 
-            $difference = $currentDate->diff($nextPaymentDate)->days;
-            if ($nextPaymentDate > $currentDate) {
-                $difference += 1;
+            $currentDateOnly = DateTime::createFromFormat('Y-m-d', $currentDateStr);
+            $nextPaymentDateOnly = DateTime::createFromFormat('Y-m-d', $nextPaymentDateStr);
+            
+            $interval = $currentDateOnly->diff($nextPaymentDateOnly);
+            $difference = $interval->days;
+            
+            if ($interval->invert === 1) {
+                $difference = -$difference;
             }
 
-            if ($difference === $daysToCompare && $nextPaymentDate->format('Y-m-d') >= $currentDate->format('Y-m-d')) {
+            $notificationKey = $rowSubscription['id'] . '-' . $rowSubscription['payer_user_id'] . '-' . $nextPaymentDateStr;
+            
+            if ($difference === $daysToCompare && $difference >= 0 && !isset($alreadyNotified[$notificationKey])) {
                 echo "Subscription: " . $rowSubscription['name'] . "<br />";
-                echo "Next payment date: " . $nextPaymentDate->format('Y-m-d') . "<br />";
-                echo "Current date: " . $currentDate->format('Y-m-d') . "<br />";
+                echo "Next payment date: " . $nextPaymentDateStr . "<br />";
+                echo "Current date: " . $currentDateStr . "<br />";
                 echo "Difference: " . $difference . "<br /><br />";
-                $notify[$rowSubscription['payer_user_id']][$i]['name'] = html_entity_decode($rowSubscription['name'], ENT_QUOTES, 'UTF-8');
-                $notify[$rowSubscription['payer_user_id']][$i]['price'] = $rowSubscription['price'] . $currencies[$rowSubscription['currency_id']]['symbol'];
-                $notify[$rowSubscription['payer_user_id']][$i]['currency'] = $currencies[$rowSubscription['currency_id']]['name'];
-                $notify[$rowSubscription['payer_user_id']][$i]['currency_symbol'] = $currencies[$rowSubscription['currency_id']]['symbol'];
-                $notify[$rowSubscription['payer_user_id']][$i]['formatted_price'] = formatPrice($rowSubscription['price'], $currencies[$rowSubscription['currency_id']]['code'], $currencies[$rowSubscription['currency_id']]['symbol']);
-                $notify[$rowSubscription['payer_user_id']][$i]['category'] = $categories[$rowSubscription['category_id']]['name'];
-                $notify[$rowSubscription['payer_user_id']][$i]['payer'] = $household[$rowSubscription['payer_user_id']]['name'];
-                $notify[$rowSubscription['payer_user_id']][$i]['date'] = $rowSubscription['next_payment'];
-                $notify[$rowSubscription['payer_user_id']][$i]['days'] = $daysToCompare;
-                $notify[$rowSubscription['payer_user_id']][$i]['url'] = $rowSubscription['url'];
-                $notify[$rowSubscription['payer_user_id']][$i]['notes'] = $rowSubscription['notes'];
-                $i++;
+                
+                $payerUserId = $rowSubscription['payer_user_id'];
+                if (!isset($notify[$payerUserId])) {
+                    $notify[$payerUserId] = [];
+                }
+                
+                $notify[$payerUserId][] = [
+                    'subscription_id' => $rowSubscription['id'],
+                    'name' => html_entity_decode($rowSubscription['name'], ENT_QUOTES, 'UTF-8'),
+                    'price' => $rowSubscription['price'] . $currencies[$rowSubscription['currency_id']]['symbol'],
+                    'currency' => $currencies[$rowSubscription['currency_id']]['name'],
+                    'currency_symbol' => $currencies[$rowSubscription['currency_id']]['symbol'],
+                    'formatted_price' => formatPrice($rowSubscription['price'], $currencies[$rowSubscription['currency_id']]['code'], $currencies[$rowSubscription['currency_id']]['symbol']),
+                    'category' => $categories[$rowSubscription['category_id']]['name'],
+                    'payer' => $household[$rowSubscription['payer_user_id']]['name'],
+                    'date' => $rowSubscription['next_payment'],
+                    'days' => $daysToCompare,
+                    'url' => $rowSubscription['url'],
+                    'notes' => $rowSubscription['notes']
+                ];
+                
+                $notifiedSubscriptions[] = [
+                    'subscription_id' => $rowSubscription['id'],
+                    'payer_user_id' => $rowSubscription['payer_user_id'],
+                    'next_payment_date' => $nextPaymentDateStr
+                ];
             }
         }
 
@@ -911,6 +949,21 @@ while ($userToNotify = $usersToNotify->fetchArray(SQLITE3_ASSOC)) {
                         echo "Serverchan Notifications sent<br />";
                     }
                 }
+            }
+
+            if (!empty($notifiedSubscriptions)) {
+                foreach ($notifiedSubscriptions as $sub) {
+                    $stmtInsert = $db->prepare("INSERT OR IGNORE INTO notification_history 
+                        (user_id, subscription_id, payer_user_id, next_payment_date, notification_date) 
+                        VALUES (:userId, :subscriptionId, :payerUserId, :nextPaymentDate, :notificationDate)");
+                    $stmtInsert->bindValue(':userId', $userId, SQLITE3_INTEGER);
+                    $stmtInsert->bindValue(':subscriptionId', $sub['subscription_id'], SQLITE3_INTEGER);
+                    $stmtInsert->bindValue(':payerUserId', $sub['payer_user_id'], SQLITE3_INTEGER);
+                    $stmtInsert->bindValue(':nextPaymentDate', $sub['next_payment_date'], SQLITE3_TEXT);
+                    $stmtInsert->bindValue(':notificationDate', $currentDateStr, SQLITE3_TEXT);
+                    $stmtInsert->execute();
+                }
+                echo "Recorded " . count($notifiedSubscriptions) . " notifications to history.<br />";
             }
 
         } else {
