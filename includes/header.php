@@ -4,6 +4,7 @@ require_once 'checkuser.php';
 require_once 'checksession.php';
 require_once 'checkredirect.php';
 require_once 'currency_formatter.php';
+require_once 'date_utils.php';
 
 require_once 'libs/csrf.php';
 
