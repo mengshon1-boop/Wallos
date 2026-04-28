@@ -261,8 +261,9 @@ while ($userToNotify = $usersToNotify->fetchArray(SQLITE3_ASSOC)) {
         $resultSubscriptions = $stmt->execute();
 
         $notify = [];
-        $i = 0;
         $currentDate = new DateTime('now');
+        $currentDateStr = $currentDate->format('Y-m-d');
+        
         while ($rowSubscription = $resultSubscriptions->fetchArray(SQLITE3_ASSOC)) {
             if ($rowSubscription['notify_days_before'] !== -1) {
                 $daysToCompare = $rowSubscription['notify_days_before'];
@@ -270,29 +271,42 @@ while ($userToNotify = $usersToNotify->fetchArray(SQLITE3_ASSOC)) {
                 $daysToCompare = $days;
             }
             $nextPaymentDate = new DateTime($rowSubscription['next_payment']);
+            $nextPaymentDateStr = $nextPaymentDate->format('Y-m-d');
 
-            $difference = $currentDate->diff($nextPaymentDate)->days;
-            if ($nextPaymentDate > $currentDate) {
-                $difference += 1;
+            $currentDateOnly = DateTime::createFromFormat('Y-m-d', $currentDateStr);
+            $nextPaymentDateOnly = DateTime::createFromFormat('Y-m-d', $nextPaymentDateStr);
+            
+            $interval = $currentDateOnly->diff($nextPaymentDateOnly);
+            $difference = $interval->days;
+            
+            if ($interval->invert === 1) {
+                $difference = -$difference;
             }
 
-            if ($difference === $daysToCompare && $nextPaymentDate->format('Y-m-d') >= $currentDate->format('Y-m-d')) {
+            if ($difference === $daysToCompare && $difference >= 0) {
                 echo "Subscription: " . $rowSubscription['name'] . "<br />";
-                echo "Next payment date: " . $nextPaymentDate->format('Y-m-d') . "<br />";
-                echo "Current date: " . $currentDate->format('Y-m-d') . "<br />";
+                echo "Next payment date: " . $nextPaymentDateStr . "<br />";
+                echo "Current date: " . $currentDateStr . "<br />";
                 echo "Difference: " . $difference . "<br /><br />";
-                $notify[$rowSubscription['payer_user_id']][$i]['name'] = html_entity_decode($rowSubscription['name'], ENT_QUOTES, 'UTF-8');
-                $notify[$rowSubscription['payer_user_id']][$i]['price'] = $rowSubscription['price'] . $currencies[$rowSubscription['currency_id']]['symbol'];
-                $notify[$rowSubscription['payer_user_id']][$i]['currency'] = $currencies[$rowSubscription['currency_id']]['name'];
-                $notify[$rowSubscription['payer_user_id']][$i]['currency_symbol'] = $currencies[$rowSubscription['currency_id']]['symbol'];
-                $notify[$rowSubscription['payer_user_id']][$i]['formatted_price'] = formatPrice($rowSubscription['price'], $currencies[$rowSubscription['currency_id']]['code'], $currencies[$rowSubscription['currency_id']]['symbol']);
-                $notify[$rowSubscription['payer_user_id']][$i]['category'] = $categories[$rowSubscription['category_id']]['name'];
-                $notify[$rowSubscription['payer_user_id']][$i]['payer'] = $household[$rowSubscription['payer_user_id']]['name'];
-                $notify[$rowSubscription['payer_user_id']][$i]['date'] = $rowSubscription['next_payment'];
-                $notify[$rowSubscription['payer_user_id']][$i]['days'] = $daysToCompare;
-                $notify[$rowSubscription['payer_user_id']][$i]['url'] = $rowSubscription['url'];
-                $notify[$rowSubscription['payer_user_id']][$i]['notes'] = $rowSubscription['notes'];
-                $i++;
+                
+                $payerUserId = $rowSubscription['payer_user_id'];
+                if (!isset($notify[$payerUserId])) {
+                    $notify[$payerUserId] = [];
+                }
+                
+                $notify[$payerUserId][] = [
+                    'name' => html_entity_decode($rowSubscription['name'], ENT_QUOTES, 'UTF-8'),
+                    'price' => $rowSubscription['price'] . $currencies[$rowSubscription['currency_id']]['symbol'],
+                    'currency' => $currencies[$rowSubscription['currency_id']]['name'],
+                    'currency_symbol' => $currencies[$rowSubscription['currency_id']]['symbol'],
+                    'formatted_price' => formatPrice($rowSubscription['price'], $currencies[$rowSubscription['currency_id']]['code'], $currencies[$rowSubscription['currency_id']]['symbol']),
+                    'category' => $categories[$rowSubscription['category_id']]['name'],
+                    'payer' => $household[$rowSubscription['payer_user_id']]['name'],
+                    'date' => $rowSubscription['next_payment'],
+                    'days' => $daysToCompare,
+                    'url' => $rowSubscription['url'],
+                    'notes' => $rowSubscription['notes']
+                ];
             }
         }
 
