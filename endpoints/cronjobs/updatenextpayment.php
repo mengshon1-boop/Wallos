@@ -2,6 +2,7 @@
 
 require_once 'validate.php';
 require_once __DIR__ . '/../../includes/connect_endpoint_crontabs.php';
+require_once __DIR__ . '/../../includes/date_utils.php';
 
 require 'settimezone.php';
 
@@ -31,23 +32,9 @@ while ($row = $result->fetchArray(SQLITE3_ASSOC)) {
     $frequency = $row['frequency'];
     $cycle = $cycles[$row['cycle']]['name'];
 
-    // Calculate the interval to add based on the cycle
-    $intervalSpec = "P";
-    if ($cycle == 'Daily') {
-        $intervalSpec .= "{$frequency}D";
-    } elseif ($cycle === 'Weekly') {
-        $intervalSpec .= "{$frequency}W";
-    } elseif ($cycle === 'Monthly') {
-        $intervalSpec .= "{$frequency}M";
-    } elseif ($cycle === 'Yearly') {
-        $intervalSpec .= "{$frequency}Y";
-    }
-
-    $interval = new DateInterval($intervalSpec);
-
     // Add intervals until the next payment date is in the future
     while ($nextPaymentDate < $currentDate) {
-        $nextPaymentDate->add($interval);
+        $nextPaymentDate = calculateNextPaymentDate($nextPaymentDate, $cycle, $frequency);
     }
 
     // Update the subscription's next_payment date
