@@ -26,17 +26,18 @@ function getLastDayOfMonth($year, $month)
     return (int) date('t', mktime(0, 0, 0, $month, 1, $year));
 }
 
-function addMonthsPreservingEndOfMonth(DateTime $date, $months)
+function addMonthsPreservingAnchor(DateTime $date, $months)
 {
     $result = clone $date;
-    $originalDay = (int) $result->format('j');
-    $originalMonth = (int) $result->format('n');
-    $originalYear = (int) $result->format('Y');
+    $currentDay = (int) $result->format('j');
+    $currentMonth = (int) $result->format('n');
+    $currentYear = (int) $result->format('Y');
     
-    $isEndOfMonth = ($originalDay === getLastDayOfMonth($originalYear, $originalMonth));
+    $daysInCurrentMonth = getLastDayOfMonth($currentYear, $currentMonth);
+    $isEndOfMonth = ($currentDay === $daysInCurrentMonth);
     
-    $newMonth = $originalMonth + $months;
-    $newYear = $originalYear;
+    $newMonth = $currentMonth + $months;
+    $newYear = $currentYear;
     
     while ($newMonth > 12) {
         $newMonth -= 12;
@@ -49,10 +50,24 @@ function addMonthsPreservingEndOfMonth(DateTime $date, $months)
     
     $maxDay = getLastDayOfMonth($newYear, $newMonth);
     
-    if ($isEndOfMonth) {
-        $newDay = $maxDay;
+    if (!$isEndOfMonth) {
+        $newDay = min($currentDay, $maxDay);
     } else {
-        $newDay = min($originalDay, $maxDay);
+        if ($currentDay === 31) {
+            $newDay = $maxDay;
+        } elseif ($currentDay === 30) {
+            if ($maxDay >= 30) {
+                $newDay = 30;
+            } else {
+                $newDay = $maxDay;
+            }
+        } else {
+            if ($maxDay >= 30) {
+                $newDay = 30;
+            } else {
+                $newDay = $maxDay;
+            }
+        }
     }
     
     $result->setDate($newYear, $newMonth, $newDay);
@@ -60,19 +75,23 @@ function addMonthsPreservingEndOfMonth(DateTime $date, $months)
     return $result;
 }
 
+function addMonthsPreservingEndOfMonth(DateTime $date, $months)
+{
+    return addMonthsPreservingAnchor($date, $months);
+}
+
 function addYearsPreservingEndOfMonth(DateTime $date, $years)
 {
     $result = clone $date;
-    $originalDay = (int) $result->format('j');
-    $originalMonth = (int) $result->format('n');
-    $originalYear = (int) $result->format('Y');
+    $currentDay = (int) $result->format('j');
+    $currentMonth = (int) $result->format('n');
+    $currentYear = (int) $result->format('Y');
     
-    $isEndOfMonth = ($originalDay === getLastDayOfMonth($originalYear, $originalMonth));
-    $isLeapDay = ($originalMonth === 2 && $originalDay === 29);
+    $isLeapDay = ($currentMonth === 2 && $currentDay === 29);
     
-    $newYear = $originalYear + $years;
+    $newYear = $currentYear + $years;
     
-    $maxDay = getLastDayOfMonth($newYear, $originalMonth);
+    $maxDay = getLastDayOfMonth($newYear, $currentMonth);
     
     if ($isLeapDay) {
         if ($maxDay === 29) {
@@ -80,13 +99,11 @@ function addYearsPreservingEndOfMonth(DateTime $date, $years)
         } else {
             $newDay = 28;
         }
-    } elseif ($isEndOfMonth) {
-        $newDay = $maxDay;
     } else {
-        $newDay = min($originalDay, $maxDay);
+        $newDay = min($currentDay, $maxDay);
     }
     
-    $result->setDate($newYear, $originalMonth, $newDay);
+    $result->setDate($newYear, $currentMonth, $newDay);
     
     return $result;
 }
@@ -104,13 +121,13 @@ function calculateNextPaymentDate(DateTime $currentDate, $cycle, $frequency = 1)
             $result->modify("+{$frequency} weeks");
             break;
         case 'Monthly':
-            $result = addMonthsPreservingEndOfMonth($result, $frequency);
+            $result = addMonthsPreservingAnchor($result, $frequency);
             break;
         case 'Yearly':
             $result = addYearsPreservingEndOfMonth($result, $frequency);
             break;
         default:
-            $result = addMonthsPreservingEndOfMonth($result, $frequency);
+            $result = addMonthsPreservingAnchor($result, $frequency);
     }
     
     return $result;
@@ -129,13 +146,13 @@ function calculatePreviousPaymentDate(DateTime $currentDate, $cycle, $frequency 
             $result->modify("-{$frequency} weeks");
             break;
         case 'Monthly':
-            $result = addMonthsPreservingEndOfMonth($result, -$frequency);
+            $result = addMonthsPreservingAnchor($result, -$frequency);
             break;
         case 'Yearly':
             $result = addYearsPreservingEndOfMonth($result, -$frequency);
             break;
         default:
-            $result = addMonthsPreservingEndOfMonth($result, -$frequency);
+            $result = addMonthsPreservingAnchor($result, -$frequency);
     }
     
     return $result;
