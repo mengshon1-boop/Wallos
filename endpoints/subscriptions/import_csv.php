@@ -188,11 +188,17 @@ while (($data = fgetcsv($handle)) !== false) {
 
     $nextPaymentDate = date('Y-m-d');
     if (!empty($nextPayment)) {
-        $timestamp = strtotime($nextPayment);
-        if ($timestamp === false) {
-            $errors[] = "Next Payment '$nextPayment' is not a valid date format. Use YYYY-MM-DD.";
+        if (preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $nextPayment, $matches)) {
+            $year = (int)$matches[1];
+            $month = (int)$matches[2];
+            $day = (int)$matches[3];
+            if (checkdate($month, $day, $year)) {
+                $nextPaymentDate = $nextPayment;
+            } else {
+                $errors[] = "Next Payment '$nextPayment' is not a valid date (invalid month/day). Use YYYY-MM-DD with valid values.";
+            }
         } else {
-            $nextPaymentDate = date('Y-m-d', $timestamp);
+            $errors[] = "Next Payment '$nextPayment' is not a valid date format. Use YYYY-MM-DD.";
         }
     }
 
