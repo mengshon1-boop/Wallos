@@ -265,18 +265,23 @@ while ($userToNotify = $usersToNotify->fetchArray(SQLITE3_ASSOC)) {
         $currentDate = new DateTime('now');
         $currentDateStr = $currentDate->format('Y-m-d');
         
-        $queryHistory = "SELECT subscription_id, payer_user_id, next_payment_date 
-                         FROM notification_history 
-                         WHERE user_id = :userId AND notification_date = :currentDateStr";
-        $stmtHistory = $db->prepare($queryHistory);
-        $stmtHistory->bindValue(':userId', $userId, SQLITE3_INTEGER);
-        $stmtHistory->bindValue(':currentDateStr', $currentDateStr, SQLITE3_TEXT);
-        $resultHistory = $stmtHistory->execute();
-        
         $alreadyNotified = [];
-        while ($rowHistory = $resultHistory->fetchArray(SQLITE3_ASSOC)) {
-            $key = $rowHistory['subscription_id'] . '-' . $rowHistory['payer_user_id'] . '-' . $rowHistory['next_payment_date'];
-            $alreadyNotified[$key] = true;
+        $tableCheck = $db->query("SELECT name FROM sqlite_master WHERE type='table' AND name='notification_history'");
+        $historyTableExists = $tableCheck->fetchArray(SQLITE3_ASSOC) !== false;
+        
+        if ($historyTableExists) {
+            $queryHistory = "SELECT subscription_id, payer_user_id, next_payment_date 
+                             FROM notification_history 
+                             WHERE user_id = :userId AND notification_date = :currentDateStr";
+            $stmtHistory = $db->prepare($queryHistory);
+            $stmtHistory->bindValue(':userId', $userId, SQLITE3_INTEGER);
+            $stmtHistory->bindValue(':currentDateStr', $currentDateStr, SQLITE3_TEXT);
+            $resultHistory = $stmtHistory->execute();
+            
+            while ($rowHistory = $resultHistory->fetchArray(SQLITE3_ASSOC)) {
+                $key = $rowHistory['subscription_id'] . '-' . $rowHistory['payer_user_id'] . '-' . $rowHistory['next_payment_date'];
+                $alreadyNotified[$key] = true;
+            }
         }
         
         while ($rowSubscription = $resultSubscriptions->fetchArray(SQLITE3_ASSOC)) {
@@ -951,7 +956,7 @@ while ($userToNotify = $usersToNotify->fetchArray(SQLITE3_ASSOC)) {
                 }
             }
 
-            if (!empty($notifiedSubscriptions)) {
+            if (!empty($notifiedSubscriptions) && $historyTableExists) {
                 foreach ($notifiedSubscriptions as $sub) {
                     $stmtInsert = $db->prepare("INSERT OR IGNORE INTO notification_history 
                         (user_id, subscription_id, payer_user_id, next_payment_date, notification_date) 
