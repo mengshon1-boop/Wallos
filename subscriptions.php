@@ -159,6 +159,15 @@ $headerClass = count($subscriptions) > 0 ? "main-actions" : "main-actions hidden
       <i class="fa-solid fa-circle-plus"></i>
       <?= translate('new_subscription', $i18n) ?>
     </button>
+    <button class="button secondary-button" onClick="exportCsv()">
+      <i class="fa-solid fa-file-export"></i>
+      Export CSV
+    </button>
+    <button class="button secondary-button" onClick="triggerCsvImport()">
+      <i class="fa-solid fa-file-import"></i>
+      Import CSV
+    </button>
+    <input type="file" id="csv-import-input" accept=".csv" style="display: none" onChange="handleCsvImport(this)">
     <div class="top-actions">
       <div class="search">
         <input type="text" autocomplete="off" name="search" id="search" placeholder="<?= translate('search', $i18n) ?>"
@@ -508,6 +517,19 @@ $headerClass = count($subscriptions) > 0 ? "main-actions" : "main-actions hidden
     </div>
   </form>
 </section>
+
+<section class="subscription-modal" id="import-result-modal">
+  <header>
+    <h3>Import Results</h3>
+    <span class="fa-solid fa-xmark close-form" onClick="closeImportResultModal()"></span>
+  </header>
+  <div id="import-result-content">
+  </div>
+  <div class="buttons" style="margin-top: 20px;">
+    <input type="button" value="Close" class="secondary-button thin" onClick="closeImportResultModal()">
+  </div>
+</section>
+
 <script src="scripts/subscriptions.js?<?= $version ?>"></script>
 <?php
 if (isset($_GET['add'])) {
