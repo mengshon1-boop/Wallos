@@ -1,0 +1,9 @@
+Name,Price,Currency,Cycle,Frequency,Next Payment,Category,Disabled
+Netflix,15.99,USD,Monthly,1,2026-05-15,Entertainment,No
+Spotify,9.99,EUR,Monthly,1,2026-05-20,Music,No
+Gym Membership,49.99,USD,Monthly,1,2026-06-01,Health & Wellbeing,No
+Cloud Storage,9.99,USD,Yearly,1,2027-01-01,Cloud Services,No
+Test Bad Price,abc,USD,Monthly,1,2026-05-15,Entertainment,No
+Test Bad Currency,10.00,XYZ,Monthly,1,2026-05-15,Entertainment,No
+Test Bad Category,10.00,USD,Monthly,1,2026-05-15,InvalidCategory,No
+Test Bad Date,10.00,USD,Monthly,1,not-a-date,Entertainment,No

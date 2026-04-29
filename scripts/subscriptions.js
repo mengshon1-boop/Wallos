@@ -902,3 +902,106 @@ window.addEventListener('load', () => {
     swipeHintAnimation();
   }
 });
+
+function exportCsv() {
+  window.location.href = 'endpoints/subscriptions/export_csv.php';
+}
+
+function triggerCsvImport() {
+  const input = document.getElementById('csv-import-input');
+  input.value = '';
+  input.click();
+}
+
+function handleCsvImport(input) {
+  const file = input.files[0];
+  if (!file) {
+    return;
+  }
+
+  if (!file.name.endsWith('.csv')) {
+    showErrorMessage('Please select a CSV file');
+    return;
+  }
+
+  const formData = new FormData();
+  formData.append('csv_file', file);
+
+  showSuccessMessage('Importing... Please wait.');
+
+  fetch('endpoints/subscriptions/import_csv.php', {
+    method: 'POST',
+    headers: {
+      'X-CSRF-Token': window.csrfToken,
+    },
+    body: formData,
+  })
+    .then((response) => response.json())
+    .then((data) => {
+      if (data.success) {
+        if (data.imported > 0) {
+          showSuccessMessage(`Successfully imported ${data.imported} subscription(s)`);
+        }
+        if (data.failed > 0) {
+          showErrorMessage(`Failed to import ${data.failed} row(s). Click to see details.`);
+        }
+        showImportResults(data);
+        fetchSubscriptions(null, null, 'import');
+      } else {
+        showErrorMessage(data.message || 'Import failed');
+      }
+    })
+    .catch((error) => {
+      console.error('Import error:', error);
+      showErrorMessage('Import failed: ' + error.message);
+    });
+}
+
+function showImportResults(data) {
+  const modal = document.getElementById('import-result-modal');
+  const content = document.getElementById('import-result-content');
+
+  let html = '';
+
+  html += '<div style="margin-bottom: 20px;">';
+  html += `<p><strong>Total rows:</strong> ${data.total}</p>`;
+  html += `<p><strong>Successfully imported:</strong> <span style="color: green;">${data.imported}</span></p>`;
+  html += `<p><strong>Failed:</strong> <span style="color: red;">${data.failed}</span></p>`;
+  html += '</div>';
+
+  if (data.errors && data.errors.length > 0) {
+    html += '<h4 style="margin-top: 20px; margin-bottom: 10px; color: var(--main-color);">Errors:</h4>';
+    html += '<div style="max-height: 300px; overflow-y: auto;">';
+
+    data.errors.forEach((error) => {
+      html += '<div style="background-color: rgba(255, 0, 0, 0.1); padding: 10px; margin-bottom: 10px; border-radius: 8px;">';
+      html += `<p><strong>Row ${error.row}</strong>`;
+      if (error.name) {
+        html += ` (${error.name})`;
+      }
+      html += ':</p>';
+      html += '<ul style="margin: 5px 0 0 20px; padding: 0;">';
+      error.errors.forEach((err) => {
+        html += `<li style="color: #cc0000;">• ${err}</li>`;
+      });
+      html += '</ul>';
+      html += '</div>';
+    });
+
+    html += '</div>';
+  }
+
+  content.innerHTML = html;
+  modal.classList.add('is-open');
+
+  const body = document.querySelector('body');
+  body.classList.add('no-scroll');
+}
+
+function closeImportResultModal() {
+  const modal = document.getElementById('import-result-modal');
+  modal.classList.remove('is-open');
+
+  const body = document.querySelector('body');
+  body.classList.remove('no-scroll');
+}
