@@ -29,121 +29,193 @@ function getLogoFromUrl($url, $uploadDir, $name, $settings, $i18n)
 {
     $maxRedirects = 3;
     $currentUrl = $url;
+    $ch = null;
 
-    for ($i = 0; $i <= $maxRedirects; $i++) {
-        if (!filter_var($currentUrl, FILTER_VALIDATE_URL) || !preg_match('/^https?:\/\//i', $currentUrl)) {
-            return ['success' => false, 'message' => 'Invalid URL format.'];
-        }
-
-        $parts = parse_url($currentUrl);
-        $host = $parts['host'];
-        $port = $parts['port'] ?? ($parts['scheme'] === 'https' ? 443 : 80);
-        
-        $ip = gethostbyname($host);
-
-        if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false 
-            || is_cgnat_ip($ip)) {
-            return ['success' => false, 'message' => 'Invalid IP Address.'];
-        }
-
-        $ch = curl_init($currentUrl);
-        curl_setopt($ch, CURLOPT_RETURNTRANSFER, 1);
-        curl_setopt($ch, CURLOPT_TIMEOUT, 5);
-        curl_setopt($ch, CURLOPT_FOLLOWLOCATION, false); // Manual handling to re-validate IPs
-        
-        curl_setopt($ch, CURLOPT_RESOLVE, ["$host:$port:$ip"]);
-
-        $imageData = curl_exec($ch);
-        $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
-
-        if ($httpCode >= 300 && $httpCode < 400) {
-            $redirectUrl = curl_getinfo($ch, CURLINFO_REDIRECT_URL);
-            unset($ch);
-
-            if (!$redirectUrl) {
-                break;
+    try {
+        for ($i = 0; $i <= $maxRedirects; $i++) {
+            if (!filter_var($currentUrl, FILTER_VALIDATE_URL) || !preg_match('/^https?:\/\//i', $currentUrl)) {
+                return ['success' => false, 'message' => 'Invalid URL format.'];
             }
 
-            $currentUrl = $redirectUrl;
-            continue; 
-        }
+            $parts = parse_url($currentUrl);
+            $host = $parts['host'];
+            $port = $parts['port'] ?? ($parts['scheme'] === 'https' ? 443 : 80);
+            
+            $ip = gethostbyname($host);
 
-        if ($imageData !== false && $httpCode === 200) {
-            $timestamp = time();
-            $fileName = $timestamp . '-' . sanitizeFilename($name) . '.png';
-            $uploadFile = $uploadDir . $fileName; // Note: Use the provided $uploadDir variable
-
-            if (saveLogo($imageData, $uploadFile, $name, $settings)) {
-                unset($ch);
-                return ['success' => true, 'filename' => $fileName];
+            if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false 
+                || is_cgnat_ip($ip)) {
+                return ['success' => false, 'message' => 'Invalid IP Address.'];
             }
+
+            $ch = curl_init($currentUrl);
+            curl_setopt($ch, CURLOPT_RETURNTRANSFER, 1);
+            curl_setopt($ch, CURLOPT_TIMEOUT, 10);
+            curl_setopt($ch, CURLOPT_FOLLOWLOCATION, false);
+            curl_setopt($ch, CURLOPT_RESOLVE, ["$host:$port:$ip"]);
+            curl_setopt($ch, CURLOPT_USERAGENT, 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36');
+
+            $imageData = curl_exec($ch);
+            $httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            $contentType = curl_getinfo($ch, CURLINFO_CONTENT_TYPE);
+
+            if ($httpCode >= 300 && $httpCode < 400) {
+                $redirectUrl = curl_getinfo($ch, CURLINFO_REDIRECT_URL);
+                curl_close($ch);
+                $ch = null;
+
+                if (!$redirectUrl) {
+                    break;
+                }
+
+                $currentUrl = $redirectUrl;
+                continue; 
+            }
+
+            if ($imageData !== false && $httpCode === 200) {
+                if ($contentType && strpos($contentType, 'image') === false) {
+                    curl_close($ch);
+                    return ['success' => false, 'message' => 'URL does not point to an image.'];
+                }
+
+                $finfo = new Finfo(FILEINFO_MIME_TYPE);
+                $detectedType = $finfo->buffer($imageData);
+                if (strpos($detectedType, 'image') === false) {
+                    curl_close($ch);
+                    return ['success' => false, 'message' => 'Downloaded content is not a valid image.'];
+                }
+
+                $timestamp = time();
+                $fileName = $timestamp . '-' . sanitizeFilename($name) . '.png';
+                $uploadFile = $uploadDir . $fileName;
+
+                $saveResult = saveLogo($imageData, $uploadFile, $name, $settings);
+                curl_close($ch);
+
+                if ($saveResult) {
+                    return ['success' => true, 'filename' => $fileName];
+                } else {
+                    if (file_exists($uploadFile)) {
+                        unlink($uploadFile);
+                    }
+                    return ['success' => false, 'message' => 'Failed to process image.'];
+                }
+            }
+
+            $error = curl_error($ch);
+            $httpCodeMsg = "HTTP code: $httpCode";
+            curl_close($ch);
+            return ['success' => false, 'message' => translate('error_fetching_image', $i18n) . ': ' . ($error ?: $httpCodeMsg)];
         }
 
-        $error = curl_error($ch);
-        unset($ch);
-        return ['success' => false, 'message' => translate('error_fetching_image', $i18n) . ': ' . $error];
+        return ['success' => false, 'message' => translate('error_fetching_image', $i18n) . ': Too many redirects.'];
+    } catch (Exception $e) {
+        if ($ch !== null) {
+            curl_close($ch);
+        }
+        return ['success' => false, 'message' => translate('error_fetching_image', $i18n) . ': ' . $e->getMessage()];
     }
-
-    return ['success' => false, 'message' => translate('error_fetching_image', $i18n)];
 }
 
 function saveLogo($imageData, $uploadFile, $name, $settings)
 {
-    $image = imagecreatefromstring($imageData);
-    $removeBackground = isset($settings['removeBackground']) && $settings['removeBackground'] === 'true';
+    $image = null;
+    $tempFile = null;
+    $imagick = null;
+    $newImage = null;
 
-    if ($image !== false) {
+    try {
+        $image = @imagecreatefromstring($imageData);
+        if ($image === false) {
+            return false;
+        }
+
+        $removeBackground = isset($settings['removeBackground']) && $settings['removeBackground'] === 'true';
         $tempFile = tempnam(sys_get_temp_dir(), 'logo');
 
         imagealphablending($image, false);
         imagesavealpha($image, true);
-        imagepng($image, $tempFile);
+        
+        if (!imagepng($image, $tempFile)) {
+            imagedestroy($image);
+            unlink($tempFile);
+            return false;
+        }
         imagedestroy($image);
+        $image = null;
 
         if (extension_loaded('imagick')) {
-            $imagick = new Imagick($tempFile);
-
-            if ($removeBackground) {
-                $imagick->setImageAlphaChannel(Imagick::ALPHACHANNEL_ACTIVATE);
-
-                $pixel = $imagick->getImagePixelColor(0, 0);
-                $color = $pixel->getColor();
-                if ($color['a'] > 0) {
-                    $bgColor = "rgb({$color['r']},{$color['g']},{$color['b']})";
-                    $fuzz = Imagick::getQuantum() * 0.1;
-                    $imagick->transparentPaintImage($bgColor, 0, $fuzz, false);
-                }
-            }
-
-            $imagick->setImageFormat('png');
-            $imagick->writeImage($uploadFile);
-            $imagick->clear();
-            $imagick->destroy();
-
-        } else {
-            $newImage = imagecreatefrompng($tempFile);
-            if ($newImage !== false) {
-                imagealphablending($newImage, false);
-                imagesavealpha($newImage, true);
+            try {
+                $imagick = new Imagick($tempFile);
+                $imagick->setImageFormat('png');
 
                 if ($removeBackground) {
-                    $transparent = imagecolorallocatealpha($newImage, 0, 0, 0, 127);
-                    imagefill($newImage, 0, 0, $transparent);
+                    $imagick->setImageAlphaChannel(Imagick::ALPHACHANNEL_ACTIVATE);
+                    $pixel = $imagick->getImagePixelColor(0, 0);
+                    $color = $pixel->getColor();
+                    if ($color['a'] > 0) {
+                        $bgColor = "rgb({$color['r']},{$color['g']},{$color['b']})";
+                        $fuzz = Imagick::getQuantum() * 0.1;
+                        $imagick->transparentPaintImage($bgColor, 0, $fuzz, false);
+                    }
                 }
 
-                imagepng($newImage, $uploadFile);
-                imagedestroy($newImage);
-            } else {
+                $writeSuccess = $imagick->writeImage($uploadFile);
+                $imagick->clear();
+                $imagick->destroy();
+                $imagick = null;
+
+                unlink($tempFile);
+                return $writeSuccess && file_exists($uploadFile);
+            } catch (Exception $e) {
+                if ($imagick !== null) {
+                    $imagick->clear();
+                    $imagick->destroy();
+                }
                 unlink($tempFile);
                 return false;
             }
+        } else {
+            $newImage = @imagecreatefrompng($tempFile);
+            if ($newImage === false) {
+                unlink($tempFile);
+                return false;
+            }
+
+            imagealphablending($newImage, false);
+            imagesavealpha($newImage, true);
+
+            if ($removeBackground) {
+                $transparent = imagecolorallocatealpha($newImage, 0, 0, 0, 127);
+                imagefill($newImage, 0, 0, $transparent);
+            }
+
+            $writeSuccess = imagepng($newImage, $uploadFile);
+            imagedestroy($newImage);
+            $newImage = null;
+
+            unlink($tempFile);
+            return $writeSuccess && file_exists($uploadFile);
         }
-
-        unlink($tempFile);
-        return true;
+    } catch (Exception $e) {
+        if ($image !== null) {
+            imagedestroy($image);
+        }
+        if ($newImage !== null) {
+            imagedestroy($newImage);
+        }
+        if ($imagick !== null) {
+            $imagick->clear();
+            $imagick->destroy();
+        }
+        if ($tempFile !== null && file_exists($tempFile)) {
+            unlink($tempFile);
+        }
+        if (file_exists($uploadFile)) {
+            unlink($uploadFile);
+        }
+        return false;
     }
-
-    return false;
 }
 
 function resizeAndUploadLogo($uploadedFile, $uploadDir, $name, $settings)
@@ -153,73 +225,122 @@ function resizeAndUploadLogo($uploadedFile, $uploadDir, $name, $settings)
 
     $timestamp = time();
     $originalFileName = $uploadedFile['name'];
-    $fileExtension = pathinfo($originalFileName, PATHINFO_EXTENSION);
-    $fileExtension = validateFileExtension($fileExtension) ? $fileExtension : 'png';
+    $fileExtension = strtolower(pathinfo($originalFileName, PATHINFO_EXTENSION));
+    
+    if (!validateFileExtension($fileExtension)) {
+        return "";
+    }
+    
     $fileName = $timestamp . '-' . sanitizeFilename($name) . '.' . $fileExtension;
     $uploadFile = $uploadDir . $fileName;
+    $tempFile = null;
+    $image = null;
+    $resizedImage = null;
 
-    if (move_uploaded_file($uploadedFile['tmp_name'], $uploadFile)) {
-        $fileInfo = getimagesize($uploadFile);
-
-        if ($fileInfo !== false) {
-            $width = $fileInfo[0];
-            $height = $fileInfo[1];
-
-            if ($fileExtension === 'png') {
-                $image = imagecreatefrompng($uploadFile);
-            } elseif ($fileExtension === 'jpg' || $fileExtension === 'jpeg') {
-                $image = imagecreatefromjpeg($uploadFile);
-            } elseif ($fileExtension === 'gif') {
-                $image = imagecreatefromgif($uploadFile);
-            } elseif ($fileExtension === 'webp') {
-                $image = imagecreatefromwebp($uploadFile);
-            } else {
-                return "";
-            }
-
-            if ($fileExtension === 'png') {
-                imagesavealpha($image, true);
-            }
-
-            $newWidth = $width;
-            $newHeight = $height;
-
-            if ($width > $targetWidth) {
-                $newWidth = (int) $targetWidth;
-                $newHeight = (int) (($targetWidth / $width) * $height);
-            }
-
-            if ($newHeight > $targetHeight) {
-                $newWidth = (int) (($targetHeight / $newHeight) * $newWidth);
-                $newHeight = (int) $targetHeight;
-            }
-
-            $resizedImage = imagecreatetruecolor($newWidth, $newHeight);
-            imagesavealpha($resizedImage, true);
-            $transparency = imagecolorallocatealpha($resizedImage, 0, 0, 0, 127);
-            imagefill($resizedImage, 0, 0, $transparency);
-            imagecopyresampled($resizedImage, $image, 0, 0, 0, 0, $newWidth, $newHeight, $width, $height);
-
-            if ($fileExtension === 'png') {
-                imagepng($resizedImage, $uploadFile);
-            } elseif ($fileExtension === 'jpg' || $fileExtension === 'jpeg') {
-                imagejpeg($resizedImage, $uploadFile);
-            } elseif ($fileExtension === 'gif') {
-                imagegif($resizedImage, $uploadFile);
-            } elseif ($fileExtension === 'webp') {
-                imagewebp($resizedImage, $uploadFile);
-            } else {
-                return "";
-            }
-
-            imagedestroy($image);
-            imagedestroy($resizedImage);
-
-            return $fileName;
+    try {
+        if (!move_uploaded_file($uploadedFile['tmp_name'], $uploadFile)) {
+            return "";
         }
-    }
+        $tempFile = $uploadFile;
 
-    return "";
+        $fileInfo = @getimagesize($uploadFile);
+        if ($fileInfo === false) {
+            if (file_exists($uploadFile)) {
+                unlink($uploadFile);
+            }
+            return "";
+        }
+
+        $width = $fileInfo[0];
+        $height = $fileInfo[1];
+
+        if ($fileExtension === 'png') {
+            $image = @imagecreatefrompng($uploadFile);
+        } elseif ($fileExtension === 'jpg' || $fileExtension === 'jpeg') {
+            $image = @imagecreatefromjpeg($uploadFile);
+        } elseif ($fileExtension === 'gif') {
+            $image = @imagecreatefromgif($uploadFile);
+        } elseif ($fileExtension === 'webp') {
+            $image = @imagecreatefromwebp($uploadFile);
+        } else {
+            if (file_exists($uploadFile)) {
+                unlink($uploadFile);
+            }
+            return "";
+        }
+
+        if ($image === false) {
+            if (file_exists($uploadFile)) {
+                unlink($uploadFile);
+            }
+            return "";
+        }
+
+        if ($fileExtension === 'png') {
+            imagesavealpha($image, true);
+        }
+
+        $newWidth = $width;
+        $newHeight = $height;
+
+        if ($width > $targetWidth) {
+            $newWidth = (int) $targetWidth;
+            $newHeight = (int) (($targetWidth / $width) * $height);
+        }
+
+        if ($newHeight > $targetHeight) {
+            $newWidth = (int) (($targetHeight / $newHeight) * $newWidth);
+            $newHeight = (int) $targetHeight;
+        }
+
+        $resizedImage = imagecreatetruecolor($newWidth, $newHeight);
+        if ($resizedImage === false) {
+            imagedestroy($image);
+            if (file_exists($uploadFile)) {
+                unlink($uploadFile);
+            }
+            return "";
+        }
+
+        imagesavealpha($resizedImage, true);
+        $transparency = imagecolorallocatealpha($resizedImage, 0, 0, 0, 127);
+        imagefill($resizedImage, 0, 0, $transparency);
+        imagecopyresampled($resizedImage, $image, 0, 0, 0, 0, $newWidth, $newHeight, $width, $height);
+
+        $saveSuccess = false;
+        if ($fileExtension === 'png') {
+            $saveSuccess = imagepng($resizedImage, $uploadFile);
+        } elseif ($fileExtension === 'jpg' || $fileExtension === 'jpeg') {
+            $saveSuccess = imagejpeg($resizedImage, $uploadFile);
+        } elseif ($fileExtension === 'gif') {
+            $saveSuccess = imagegif($resizedImage, $uploadFile);
+        } elseif ($fileExtension === 'webp') {
+            $saveSuccess = imagewebp($resizedImage, $uploadFile);
+        }
+
+        imagedestroy($image);
+        imagedestroy($resizedImage);
+
+        if (!$saveSuccess) {
+            if (file_exists($uploadFile)) {
+                unlink($uploadFile);
+            }
+            return "";
+        }
+
+        return $fileName;
+    } catch (Exception $e) {
+        if ($image !== null) {
+            imagedestroy($image);
+        }
+        if ($resizedImage !== null) {
+            imagedestroy($resizedImage);
+        }
+        if ($tempFile !== null && file_exists($tempFile)) {
+            unlink($tempFile);
+        }
+        return "";
+    }
 }
 
 $isEdit = isset($_POST['id']) && $_POST['id'] != "";
@@ -255,15 +376,34 @@ if ($logoUrl !== "") {
         $logo = $result['filename'];
     } else {
         $logoError = $result['message'];
+        header('Content-Type: application/json');
+        echo json_encode([
+            'status' => 'Error',
+            'message' => translate('error_fetching_image', $i18n) . ': ' . $logoError
+        ]);
+        exit();
     }
 } else {
     if (!empty($_FILES['logo']['name'])) {
         $fileType = mime_content_type($_FILES['logo']['tmp_name']);
         if (strpos($fileType, 'image') === false) {
-            echo translate("fill_all_fields", $i18n);
+            header('Content-Type: application/json');
+            echo json_encode([
+                'status' => 'Error',
+                'message' => translate('invalid_file_type', $i18n) ?? 'Invalid file type. Please upload an image file.'
+            ]);
             exit();
         }
+        
         $logo = resizeAndUploadLogo($_FILES['logo'], '../../images/uploads/logos/', $name, $settings);
+        if ($logo === "") {
+            header('Content-Type: application/json');
+            echo json_encode([
+                'status' => 'Error',
+                'message' => translate('error_processing_image', $i18n) ?? 'Error processing image. Please try a different file.'
+            ]);
+            exit();
+        }
     }
 }
 
@@ -339,14 +479,17 @@ if ($stmt->execute()) {
     $success['status'] = "Success";
     $text = $isEdit ? "updated" : "added";
     $success['message'] = translate('subscription_' . $text . '_successfuly', $i18n);
-    if ($logoError !== "") {
-        $success['logo_warning'] = $logoError;
-    }
     header('Content-Type: application/json');
     echo json_encode($success);
+    $db->close();
     exit();
 } else {
-    echo translate('error', $i18n) . ": " . $db->lastErrorMsg();
+    header('Content-Type: application/json');
+    echo json_encode([
+        'status' => 'Error',
+        'message' => translate('error', $i18n) . ": " . $db->lastErrorMsg()
+    ]);
+    $db->close();
+    exit();
 }
-$db->close();
 ?>
